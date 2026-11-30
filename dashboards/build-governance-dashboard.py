@@ -64,7 +64,7 @@ JOB = ('environment=~"$environment",cluster=~"$cluster",job="$job"'
 # and the per-workflow event sets: portable adds environment/cluster so a
 # multi-select can't match one instance's events onto another's workflow.
 KEYS = "environment, cluster, " if PORTABLE else ""
-ENV_HIDDEN = ("environment", "cluster") if PORTABLE else ()
+ENV_COLS = {"environment": "Environment", "cluster": "Cluster"} if PORTABLE else {}
 
 NEXT_ID = 0
 def nid():
@@ -406,9 +406,10 @@ panels.append(table(
          "often they failed in that window. Either broken or never triggered. "
          "$stale_window must not exceed Prometheus retention or the table "
          "over-reports.",
-    columns={"workflow_name": "Workflow", "workflow_id": "ID", "Value #B": "Failures"},
+    columns={"workflow_name": "Workflow", "workflow_id": "ID", **ENV_COLS,
+             "Value #B": "Failures"},
     sort_by="Failures",
-    hidden=("Value #A",) + ENV_HIDDEN,
+    hidden=("Value #A",),
     overrides=[heat_override("Failures", "continuous-YlRd", no_value="0")],
 ))
 panels.append(table(
@@ -423,9 +424,10 @@ panels.append(table(
          "looking at them. $zombie_window must not exceed Prometheus retention; "
          "on an instance younger than the window every running workflow "
          "shows here. Executions column = starts in $zombie_window.",
-    columns={"workflow_name": "Workflow", "workflow_id": "ID", "Value #B": "Executions"},
+    columns={"workflow_name": "Workflow", "workflow_id": "ID", **ENV_COLS,
+             "Value #B": "Executions"},
     sort_by="Executions",
-    hidden=("Value #A",) + ENV_HIDDEN,
+    hidden=("Value #A",),
     overrides=[heat_override("Executions")],
 ))
 

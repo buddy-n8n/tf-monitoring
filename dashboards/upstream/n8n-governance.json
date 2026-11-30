@@ -973,19 +973,21 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "Value #A": true,
-              "environment": true,
-              "cluster": true
+              "Value #A": true
             },
             "renameByName": {
               "workflow_name": "Workflow",
               "workflow_id": "ID",
+              "environment": "Environment",
+              "cluster": "Cluster",
               "Value #B": "Failures"
             },
             "indexByName": {
               "workflow_name": 0,
               "workflow_id": 1,
-              "Value #B": 2
+              "environment": 2,
+              "cluster": 3,
+              "Value #B": 4
             }
           }
         }
@@ -1100,19 +1102,21 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "Value #A": true,
-              "environment": true,
-              "cluster": true
+              "Value #A": true
             },
             "renameByName": {
               "workflow_name": "Workflow",
               "workflow_id": "ID",
+              "environment": "Environment",
+              "cluster": "Cluster",
               "Value #B": "Executions"
             },
             "indexByName": {
               "workflow_name": 0,
               "workflow_id": 1,
-              "Value #B": 2
+              "environment": 2,
+              "cluster": 3,
+              "Value #B": 4
             }
           }
         }
