@@ -54,13 +54,38 @@ from pathlib import Path
 PORTABLE = "--portable" in sys.argv
 
 DS = {"type": "prometheus", "uid": "${ds}" if PORTABLE else "prometheus"}
-JOB = 'job="$job"'
+# Portable: dashboard ships with $environment / $cluster selector variables
+# (multi-select, default to all) on top of the local $job variable; local
+# build keeps the single job filter it always had.
+JOB = ('environment=~"$environment",cluster=~"$cluster",job="$job"'
+       if PORTABLE else 'job="$job"')
+
+# Key set for joins between the instance-level "active workflow" info series
+# and the per-workflow event sets: portable adds environment/cluster so a
+# multi-select can't match one instance's events onto another's workflow.
+KEYS = "environment, cluster, " if PORTABLE else ""
+ENV_COLS = {"environment": "Environment", "cluster": "Cluster"} if PORTABLE else {}
 
 NEXT_ID = 0
 def nid():
     global NEXT_ID
     NEXT_ID += 1
     return NEXT_ID
+
+def max_by_env(expr):
+    """max(), grouped by (environment, cluster) in the portable build so a
+    multi-env/cluster selection doesn't collapse distinct instances into one
+    number; local build has one job per dashboard, so plain max() is enough."""
+    return f'max by (environment, cluster) ({expr})' if PORTABLE else f'max({expr})'
+
+
+def env_legend(suffix=None):
+    """Portable: prefix with the {{environment}} template so a multi-select
+    doesn't blend series into one number. Local: the suffix alone (or no
+    legend at all when there isn't one)."""
+    if PORTABLE:
+        return "{{environment}} / {{cluster}}" + (f" · {suffix}" if suffix else "")
+    return suffix
 
 
 def grid(x, y, w, h):
@@ -144,10 +169,15 @@ def timeseries(title, targets, x, y, w, h, *, unit="short", desc="",
     }
 
 
-def table(title, targets, x, y, w, h, *, desc="", columns, sort_by, overrides=None):
+def table(title, targets, x, y, w, h, *, desc="", columns, sort_by, overrides=None,
+          hidden=()):
     """Instant multi-query table. `columns` maps raw field name -> header.
     Fields not in `columns` are hidden. Queries are joined on their shared
-    labels via the merge transformation."""
+    labels via the merge transformation. `hidden` names extra raw fields to
+    drop (e.g. a numerator query kept only to join on, never displayed)."""
+    exclude = {"Time": True, "__name__": True, "job": True}
+    for name in hidden:
+        exclude[name] = True
     return {
         "id": nid(), "type": "table", "title": title, "description": desc,
         "datasource": DS, "gridPos": grid(x, y, w, h),
@@ -162,7 +192,7 @@ def table(title, targets, x, y, w, h, *, desc="", columns, sort_by, overrides=No
         "transformations": [
             {"id": "merge", "options": {}},
             {"id": "organize", "options": {
-                "excludeByName": {"Time": True, "__name__": True, "job": True},
+                "excludeByName": exclude,
                 "renameByName": columns,
                 "indexByName": {name: i for i, name in enumerate(columns)},
             }},
@@ -183,17 +213,17 @@ def pct_override(field, header):
     }
 
 
-def heat_override(header, scheme="continuous-BlPu"):
+def heat_override(header, scheme="continuous-BlPu", no_value=None):
     """Count column. decimals 0: increase() extrapolates, so raw values read
     like 7.0003 executions."""
-    return {
-        "matcher": {"id": "byName", "options": header},
-        "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "gradient"}},
-            {"id": "color", "value": {"mode": scheme}},
-            {"id": "decimals", "value": 0},
-        ],
-    }
+    properties = [
+        {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "gradient"}},
+        {"id": "color", "value": {"mode": scheme}},
+        {"id": "decimals", "value": 0},
+    ]
+    if no_value is not None:
+        properties.append({"id": "noValue", "value": no_value})
+    return {"matcher": {"id": "byName", "options": header}, "properties": properties}
 
 
 # ---------------------------------------------------------------------------
@@ -228,23 +258,24 @@ HIST_COUNT = "n8n_workflow_execution_duration_seconds_count"
 STARTED_RANGE = f'sum {BY_WF} ({total("n8n_workflow_started_total", "$__range")})'
 SUCCESS_RANGE = f'sum {BY_WF} ({total("n8n_workflow_success_total", "$__range")})'
 FAILED_RANGE = f'sum {BY_WF} ({total("n8n_workflow_failed_total", "$__range")})'
-ACTIVE_WF = f'max {BY_WF} (n8n_active_workflow_info{{{JOB}}})'
+ACTIVE_WF = f'max by ({KEYS}workflow_id, workflow_name) (n8n_active_workflow_info{{{JOB}}})'
 
 
 def seen(metric, window):
     """Set of workflow_id with at least one `metric` event inside `window`.
-    Aggregated by workflow_id only so a renamed workflow still joins onto
-    its current name from n8n_active_workflow_info."""
-    return f'sum by (workflow_id) ({total(metric, window)}) > 0'
+    Aggregated by workflow_id (plus environment and cluster in the portable
+    build) and not by name, so a renamed workflow still joins onto its
+    current name from n8n_active_workflow_info."""
+    return f'sum by ({KEYS}workflow_id) ({total(metric, window)}) > 0'
 
 
 SUCCESS_SEEN = seen("n8n_workflow_success_total", "$stale_window")
 STARTED_SEEN = seen("n8n_workflow_started_total", "$stale_window")
 UPDATED_SEEN = seen("n8n_audit_workflow_updated_total", "$zombie_window")
 
-STALE = f'{ACTIVE_WF} unless on (workflow_id) ({SUCCESS_SEEN})'
-ZOMBIE = (f'{ACTIVE_WF} and on (workflow_id) ({STARTED_SEEN}) '
-          f'unless on (workflow_id) ({UPDATED_SEEN})')
+STALE = f'{ACTIVE_WF} unless on ({KEYS}workflow_id) ({SUCCESS_SEEN})'
+ZOMBIE = (f'{ACTIVE_WF} and on ({KEYS}workflow_id) ({STARTED_SEEN}) '
+          f'unless on ({KEYS}workflow_id) ({UPDATED_SEEN})')
 
 quota_thr = thresholds(("green", None), ("yellow", 70), ("orange", 90), ("red", 100))
 
@@ -255,13 +286,13 @@ panels = []
 # query, are gauges, survive pod restarts, and are the only stock metrics that
 # carry n8n's root/production eligibility rule. Every pod reports the same
 # shared value (300s cache), hence max(), never sum().
-ROOT = f'max(n8n_production_root_executions{{{JOB}}})'
-PROD = f'max(n8n_production_executions{{{JOB}}})'
-MANUAL = f'max(n8n_manual_executions{{{JOB}}})'
+ROOT = max_by_env(f'n8n_production_root_executions{{{JOB}}}')
+PROD = max_by_env(f'n8n_production_executions{{{JOB}}}')
+MANUAL = max_by_env(f'n8n_manual_executions{{{JOB}}}')
 
 panels.append(stat(
     "Production root executions (lifetime)",
-    [target(ROOT, instant=True)],
+    [target(ROOT, instant=True, legend=env_legend())],
     0, 0, 6, 8,
     desc="n8n_production_root_executions: the number n8n's own licence "
          "reporting uses. Root executions only (no sub-workflows, no manual, no "
@@ -272,7 +303,7 @@ panels.append(stat(
 ))
 panels.append(gauge(
     "Lifetime root executions vs quota",
-    [target(f'{ROOT} / $quota', instant=True)],
+    [target(f'{ROOT} / $quota', instant=True, legend=env_legend())],
     6, 0, 6, 8,
     unit="percentunit", vmin=0, vmax=1,
     thr=thresholds(("green", None), ("yellow", 0.7), ("orange", 0.9), ("red", 1)),
@@ -282,9 +313,9 @@ panels.append(gauge(
 ))
 panels.append(stat(
     "Completed executions (lifetime)",
-    [target(ROOT, "A", legend="production root", instant=True),
-     target(PROD, "B", legend="production incl. sub-workflows", instant=True),
-     target(MANUAL, "C", legend="manual", instant=True)],
+    [target(ROOT, "A", legend=env_legend("production root"), instant=True),
+     target(PROD, "B", legend=env_legend("production incl. sub-workflows"), instant=True),
+     target(MANUAL, "C", legend=env_legend("manual"), instant=True)],
     12, 0, 6, 8, text_mode="value_and_name",
     desc="Three statistics totals side by side. production + manual is the "
          "broadest completed-run total n8n keeps; it still excludes canceled, "
@@ -292,8 +323,8 @@ panels.append(stat(
 ))
 panels.append(stat(
     "Workflows: total / active",
-    [target(f'max(n8n_workflows{{{JOB}}})', "A", legend="total", instant=True),
-     target(f'max(n8n_active_workflow_count{{{JOB}}})', "B", legend="active", instant=True)],
+    [target(max_by_env(f'n8n_workflows{{{JOB}}}'), "A", legend=env_legend("total"), instant=True),
+     target(max_by_env(f'n8n_active_workflow_count{{{JOB}}}'), "B", legend=env_legend("active"), instant=True)],
     18, 0, 6, 8, text_mode="value_and_name",
     desc="n8n_workflows (all, incl. inactive) next to n8n_active_workflow_count.",
 ))
@@ -329,7 +360,7 @@ panels.append(stat(
 panels.append(table(
     "Top 10 workflows by executions (range)",
     [target(f'topk(10, {STARTED_RANGE})', "A", instant=True, fmt="table"),
-     target(f'(({SUCCESS_RANGE}) / ({STARTED_RANGE})) and on (workflow_id, workflow_name) topk(10, {STARTED_RANGE})',
+     target(f'clamp_max((({SUCCESS_RANGE}) / ({STARTED_RANGE})) and on (workflow_id, workflow_name) topk(10, {STARTED_RANGE}), 1)',
             "B", instant=True, fmt="table")],
     0, 16, 12, 8,
     desc="n8n_workflow_started_total by workflow over the range, with success "
@@ -343,7 +374,7 @@ panels.append(table(
 panels.append(table(
     "Top 10 workflows by failures (range)",
     [target(f'topk(10, {FAILED_RANGE} > 0)', "A", instant=True, fmt="table"),
-     target(f'(({FAILED_RANGE}) / ({STARTED_RANGE})) and on (workflow_id, workflow_name) topk(10, {FAILED_RANGE} > 0)',
+     target(f'clamp_max((({FAILED_RANGE}) / ({STARTED_RANGE})) and on (workflow_id, workflow_name) topk(10, {FAILED_RANGE} > 0), 1)',
             "B", instant=True, fmt="table")],
     12, 16, 12, 8,
     desc="n8n_workflow_failed_total by workflow over the range, with failure "
@@ -367,23 +398,25 @@ panels.append(table(
 panels.append(table(
     "Stale active workflows (no success in $stale_window)",
     [target(STALE, "A", instant=True, fmt="table"),
-     target(f'sum by (workflow_id) ({total("n8n_workflow_failed_total", "$stale_window")}) '
-            f'and on (workflow_id) ({STALE})', "B", instant=True, fmt="table")],
+     target(f'sum by ({KEYS}workflow_id) ({total("n8n_workflow_failed_total", "$stale_window")}) '
+            f'and on ({KEYS}workflow_id) ({STALE})', "B", instant=True, fmt="table")],
     0, 24, 12, 8,
     desc="Active workflows (n8n_active_workflow_info, leader main) with no "
          "observed n8n_workflow_success_total event in $stale_window, and how "
          "often they failed in that window. Either broken or never triggered. "
          "$stale_window must not exceed Prometheus retention or the table "
          "over-reports.",
-    columns={"workflow_name": "Workflow", "workflow_id": "ID", "Value #B": "Failures"},
+    columns={"workflow_name": "Workflow", "workflow_id": "ID", **ENV_COLS,
+             "Value #B": "Failures"},
     sort_by="Failures",
-    overrides=[heat_override("Failures", "continuous-YlRd")],
+    hidden=("Value #A",),
+    overrides=[heat_override("Failures", "continuous-YlRd", no_value="0")],
 ))
 panels.append(table(
     "Zombie workflows (running, not edited in $zombie_window)",
     [target(ZOMBIE, "A", instant=True, fmt="table"),
-     target(f'sum by (workflow_id) ({total("n8n_workflow_started_total", "$zombie_window")}) '
-            f'and on (workflow_id) ({ZOMBIE})', "B", instant=True, fmt="table")],
+     target(f'sum by ({KEYS}workflow_id) ({total("n8n_workflow_started_total", "$zombie_window")}) '
+            f'and on ({KEYS}workflow_id) ({ZOMBIE})', "B", instant=True, fmt="table")],
     12, 24, 12, 8,
     desc="Active workflows that executed in $stale_window but had no observed "
          "n8n.audit.workflow.updated event in $zombie_window (event-bus counter "
@@ -391,18 +424,20 @@ panels.append(table(
          "looking at them. $zombie_window must not exceed Prometheus retention; "
          "on an instance younger than the window every running workflow "
          "shows here. Executions column = starts in $zombie_window.",
-    columns={"workflow_name": "Workflow", "workflow_id": "ID", "Value #B": "Executions"},
+    columns={"workflow_name": "Workflow", "workflow_id": "ID", **ENV_COLS,
+             "Value #B": "Executions"},
     sort_by="Executions",
+    hidden=("Value #A",),
     overrides=[heat_override("Executions")],
 ))
 
 # --- Row 5: instance totals --------------------------------------------------
 panels.append(stat(
     "Instance totals",
-    [target(f'max(n8n_users{{{JOB}}})', "A", legend="users", instant=True),
-     target(f'max(n8n_enabled_users{{{JOB}}})', "B", legend="enabled users", instant=True),
-     target(f'max(n8n_credentials{{{JOB}}})', "C", legend="credentials", instant=True),
-     target(f'max(n8n_manual_executions{{{JOB}}})', "D", legend="manual executions (lifetime)", instant=True)],
+    [target(max_by_env(f'n8n_users{{{JOB}}}'), "A", legend=env_legend("users"), instant=True),
+     target(max_by_env(f'n8n_enabled_users{{{JOB}}}'), "B", legend=env_legend("enabled users"), instant=True),
+     target(max_by_env(f'n8n_credentials{{{JOB}}}'), "C", legend=env_legend("credentials"), instant=True),
+     target(max_by_env(f'n8n_manual_executions{{{JOB}}}'), "D", legend=env_legend("manual executions (lifetime)"), instant=True)],
     0, 32, 24, 6, text_mode="value_and_name",
     desc="Lifetime counts from n8n's licence metrics. Needs "
          "N8N_METRICS_INCLUDE_WORKFLOW_STATISTICS.",
@@ -415,15 +450,39 @@ templating = []
 if PORTABLE:
     templating.append({
         "type": "datasource", "name": "ds", "label": "Prometheus",
-        "query": "prometheus", "hide": 0, "refresh": 1, "regex": "",
-        "multi": False, "includeAll": False, "current": {}, "options": [],
+        "query": "prometheus", "hide": 0, "refresh": 1,
+        "regex": "",
+        "multi": False, "includeAll": False,
+        "current": {},
+        "options": [],
     })
+    templating.append({
+        "type": "query", "name": "environment", "label": "Environment", "hide": 0,
+        "datasource": DS,
+        "query": {"qryType": 1,
+                  "query": 'label_values(n8n_nodejs_heap_size_used_bytes, environment)',
+                  "refId": "environment-variable"},
+        "definition": 'label_values(n8n_nodejs_heap_size_used_bytes, environment)',
+        "refresh": 1, "sort": 1, "includeAll": True, "allValue": ".*",
+        "multi": True, "current": {}, "options": [],
+    })
+    templating.append({
+        "type": "query", "name": "cluster", "label": "Cluster", "hide": 0,
+        "datasource": DS,
+        "query": {"qryType": 1,
+                  "query": 'label_values(n8n_nodejs_heap_size_used_bytes{environment=~"$environment"}, cluster)',
+                  "refId": "cluster-variable"},
+        "definition": 'label_values(n8n_nodejs_heap_size_used_bytes{environment=~"$environment"}, cluster)',
+        "refresh": 1, "sort": 1, "includeAll": True, "allValue": ".*",
+        "multi": True, "current": {}, "options": [],
+    })
+JOB_QUERY = ('label_values(n8n_nodejs_heap_size_used_bytes{environment=~"$environment",cluster=~"$cluster"}, job)'
+             if PORTABLE else 'label_values(n8n_nodejs_heap_size_used_bytes, job)')
 templating.append({
     "type": "query", "name": "job", "label": "n8n scrape job", "hide": 0,
     "datasource": DS,
-    "query": {"qryType": 1, "query": "label_values(n8n_nodejs_heap_size_used_bytes, job)",
-              "refId": "variable"},
-    "definition": "label_values(n8n_nodejs_heap_size_used_bytes, job)",
+    "query": {"qryType": 1, "query": JOB_QUERY, "refId": "variable"},
+    "definition": JOB_QUERY,
     "refresh": 1, "sort": 1, "includeAll": False, "multi": False,
     "current": {} if PORTABLE else {"selected": True, "text": "n8n", "value": "n8n"},
     "options": [],
@@ -462,10 +521,12 @@ dashboard = {
         "n8n's tables. Needs N8N_METRICS_INCLUDE_WORKFLOW_STATISTICS, "
         "_WORKFLOW_INFO, _MESSAGE_EVENT_BUS_METRICS and the "
         "_WORKFLOW_ID_LABEL / _WORKFLOW_NAME_LABEL flags; the 7d / 30d tables "
-        "need matching Prometheus retention. Generated by "
-        "dashboards/build-governance-dashboard.py."
+        "need matching Prometheus retention."
+        + ("" if PORTABLE else
+           " Generated by dashboards/build-governance-dashboard.py.")
     ),
-    "tags": ["n8n", "portable"] if PORTABLE else ["n8n", "governance", "prometheus"],
+    "tags": (["n8n", "portable", "n8n-solutions", "terraform-managed"] if PORTABLE
+             else ["n8n", "governance", "prometheus"]),
     "editable": True,
     "graphTooltip": 1,
     # Fixed business timezone so daily panels line up the same for everyone.
