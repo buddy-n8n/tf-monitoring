@@ -60,6 +60,12 @@ DS = {"type": "prometheus", "uid": "${ds}" if PORTABLE else "prometheus"}
 JOB = ('environment=~"$environment",cluster=~"$cluster",job="$job"'
        if PORTABLE else 'job="$job"')
 
+# Key set for joins between the instance-level "active workflow" info series
+# and the per-workflow event sets: portable adds environment/cluster so a
+# multi-select can't match one instance's events onto another's workflow.
+KEYS = "environment, cluster, " if PORTABLE else ""
+ENV_HIDDEN = ("environment", "cluster") if PORTABLE else ()
+
 NEXT_ID = 0
 def nid():
     global NEXT_ID
@@ -78,7 +84,7 @@ def env_legend(suffix=None):
     doesn't blend series into one number. Local: the suffix alone (or no
     legend at all when there isn't one)."""
     if PORTABLE:
-        return "{{environment}}" + (f" · {suffix}" if suffix else "")
+        return "{{environment}} / {{cluster}}" + (f" · {suffix}" if suffix else "")
     return suffix
 
 
@@ -252,23 +258,24 @@ HIST_COUNT = "n8n_workflow_execution_duration_seconds_count"
 STARTED_RANGE = f'sum {BY_WF} ({total("n8n_workflow_started_total", "$__range")})'
 SUCCESS_RANGE = f'sum {BY_WF} ({total("n8n_workflow_success_total", "$__range")})'
 FAILED_RANGE = f'sum {BY_WF} ({total("n8n_workflow_failed_total", "$__range")})'
-ACTIVE_WF = f'max {BY_WF} (n8n_active_workflow_info{{{JOB}}})'
+ACTIVE_WF = f'max by ({KEYS}workflow_id, workflow_name) (n8n_active_workflow_info{{{JOB}}})'
 
 
 def seen(metric, window):
     """Set of workflow_id with at least one `metric` event inside `window`.
-    Aggregated by workflow_id only so a renamed workflow still joins onto
-    its current name from n8n_active_workflow_info."""
-    return f'sum by (workflow_id) ({total(metric, window)}) > 0'
+    Aggregated by workflow_id (plus environment and cluster in the portable
+    build) and not by name, so a renamed workflow still joins onto its
+    current name from n8n_active_workflow_info."""
+    return f'sum by ({KEYS}workflow_id) ({total(metric, window)}) > 0'
 
 
 SUCCESS_SEEN = seen("n8n_workflow_success_total", "$stale_window")
 STARTED_SEEN = seen("n8n_workflow_started_total", "$stale_window")
 UPDATED_SEEN = seen("n8n_audit_workflow_updated_total", "$zombie_window")
 
-STALE = f'{ACTIVE_WF} unless on (workflow_id) ({SUCCESS_SEEN})'
-ZOMBIE = (f'{ACTIVE_WF} and on (workflow_id) ({STARTED_SEEN}) '
-          f'unless on (workflow_id) ({UPDATED_SEEN})')
+STALE = f'{ACTIVE_WF} unless on ({KEYS}workflow_id) ({SUCCESS_SEEN})'
+ZOMBIE = (f'{ACTIVE_WF} and on ({KEYS}workflow_id) ({STARTED_SEEN}) '
+          f'unless on ({KEYS}workflow_id) ({UPDATED_SEEN})')
 
 quota_thr = thresholds(("green", None), ("yellow", 70), ("orange", 90), ("red", 100))
 
@@ -391,8 +398,8 @@ panels.append(table(
 panels.append(table(
     "Stale active workflows (no success in $stale_window)",
     [target(STALE, "A", instant=True, fmt="table"),
-     target(f'sum by (workflow_id) ({total("n8n_workflow_failed_total", "$stale_window")}) '
-            f'and on (workflow_id) ({STALE})', "B", instant=True, fmt="table")],
+     target(f'sum by ({KEYS}workflow_id) ({total("n8n_workflow_failed_total", "$stale_window")}) '
+            f'and on ({KEYS}workflow_id) ({STALE})', "B", instant=True, fmt="table")],
     0, 24, 12, 8,
     desc="Active workflows (n8n_active_workflow_info, leader main) with no "
          "observed n8n_workflow_success_total event in $stale_window, and how "
@@ -401,14 +408,14 @@ panels.append(table(
          "over-reports.",
     columns={"workflow_name": "Workflow", "workflow_id": "ID", "Value #B": "Failures"},
     sort_by="Failures",
-    hidden=("Value #A",),
+    hidden=("Value #A",) + ENV_HIDDEN,
     overrides=[heat_override("Failures", "continuous-YlRd", no_value="0")],
 ))
 panels.append(table(
     "Zombie workflows (running, not edited in $zombie_window)",
     [target(ZOMBIE, "A", instant=True, fmt="table"),
-     target(f'sum by (workflow_id) ({total("n8n_workflow_started_total", "$zombie_window")}) '
-            f'and on (workflow_id) ({ZOMBIE})', "B", instant=True, fmt="table")],
+     target(f'sum by ({KEYS}workflow_id) ({total("n8n_workflow_started_total", "$zombie_window")}) '
+            f'and on ({KEYS}workflow_id) ({ZOMBIE})', "B", instant=True, fmt="table")],
     12, 24, 12, 8,
     desc="Active workflows that executed in $stale_window but had no observed "
          "n8n.audit.workflow.updated event in $zombie_window (event-bus counter "
@@ -418,7 +425,7 @@ panels.append(table(
          "shows here. Executions column = starts in $zombie_window.",
     columns={"workflow_name": "Workflow", "workflow_id": "ID", "Value #B": "Executions"},
     sort_by="Executions",
-    hidden=("Value #A",),
+    hidden=("Value #A",) + ENV_HIDDEN,
     overrides=[heat_override("Executions")],
 ))
 
@@ -451,9 +458,9 @@ if PORTABLE:
         "type": "query", "name": "environment", "label": "Environment", "hide": 0,
         "datasource": DS,
         "query": {"qryType": 1,
-                  "query": 'label_values(n8n_nodejs_heap_size_used_bytes{job="n8n"}, environment)',
+                  "query": 'label_values(n8n_nodejs_heap_size_used_bytes, environment)',
                   "refId": "environment-variable"},
-        "definition": 'label_values(n8n_nodejs_heap_size_used_bytes{job="n8n"}, environment)',
+        "definition": 'label_values(n8n_nodejs_heap_size_used_bytes, environment)',
         "refresh": 1, "sort": 1, "includeAll": True, "allValue": ".*",
         "multi": True, "current": {}, "options": [],
     })
@@ -461,9 +468,9 @@ if PORTABLE:
         "type": "query", "name": "cluster", "label": "Cluster", "hide": 0,
         "datasource": DS,
         "query": {"qryType": 1,
-                  "query": 'label_values(n8n_nodejs_heap_size_used_bytes{job="n8n",environment=~"$environment"}, cluster)',
+                  "query": 'label_values(n8n_nodejs_heap_size_used_bytes{environment=~"$environment"}, cluster)',
                   "refId": "cluster-variable"},
-        "definition": 'label_values(n8n_nodejs_heap_size_used_bytes{job="n8n",environment=~"$environment"}, cluster)',
+        "definition": 'label_values(n8n_nodejs_heap_size_used_bytes{environment=~"$environment"}, cluster)',
         "refresh": 1, "sort": 1, "includeAll": True, "allValue": ".*",
         "multi": True, "current": {}, "options": [],
     })

@@ -46,10 +46,10 @@
         },
         "query": {
           "qryType": 1,
-          "query": "label_values(n8n_nodejs_heap_size_used_bytes{job=\"n8n\"}, environment)",
+          "query": "label_values(n8n_nodejs_heap_size_used_bytes, environment)",
           "refId": "environment-variable"
         },
-        "definition": "label_values(n8n_nodejs_heap_size_used_bytes{job=\"n8n\"}, environment)",
+        "definition": "label_values(n8n_nodejs_heap_size_used_bytes, environment)",
         "refresh": 1,
         "sort": 1,
         "includeAll": true,
@@ -69,10 +69,10 @@
         },
         "query": {
           "qryType": 1,
-          "query": "label_values(n8n_nodejs_heap_size_used_bytes{job=\"n8n\",environment=~\"$environment\"}, cluster)",
+          "query": "label_values(n8n_nodejs_heap_size_used_bytes{environment=~\"$environment\"}, cluster)",
           "refId": "cluster-variable"
         },
-        "definition": "label_values(n8n_nodejs_heap_size_used_bytes{job=\"n8n\",environment=~\"$environment\"}, cluster)",
+        "definition": "label_values(n8n_nodejs_heap_size_used_bytes{environment=~\"$environment\"}, cluster)",
         "refresh": 1,
         "sort": 1,
         "includeAll": true,
@@ -221,7 +221,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_production_root_executions{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "A",
-          "legendFormat": "{{environment}}",
+          "legendFormat": "{{environment}} / {{cluster}}",
           "instant": true,
           "range": false
         }
@@ -292,7 +292,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_production_root_executions{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) / $quota",
           "refId": "A",
-          "legendFormat": "{{environment}}",
+          "legendFormat": "{{environment}} / {{cluster}}",
           "instant": true,
           "range": false
         }
@@ -349,7 +349,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_production_root_executions{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "A",
-          "legendFormat": "{{environment}} · production root",
+          "legendFormat": "{{environment}} / {{cluster}} · production root",
           "instant": true,
           "range": false
         },
@@ -360,7 +360,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_production_executions{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "B",
-          "legendFormat": "{{environment}} · production incl. sub-workflows",
+          "legendFormat": "{{environment}} / {{cluster}} · production incl. sub-workflows",
           "instant": true,
           "range": false
         },
@@ -371,7 +371,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_manual_executions{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "C",
-          "legendFormat": "{{environment}} · manual",
+          "legendFormat": "{{environment}} / {{cluster}} · manual",
           "instant": true,
           "range": false
         }
@@ -428,7 +428,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_workflows{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "A",
-          "legendFormat": "{{environment}} · total",
+          "legendFormat": "{{environment}} / {{cluster}} · total",
           "instant": true,
           "range": false
         },
@@ -439,7 +439,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_active_workflow_count{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "B",
-          "legendFormat": "{{environment}} · active",
+          "legendFormat": "{{environment}} / {{cluster}} · active",
           "instant": true,
           "range": false
         }
@@ -973,7 +973,9 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "Value #A": true
+              "Value #A": true,
+              "environment": true,
+              "cluster": true
             },
             "renameByName": {
               "workflow_name": "Workflow",
@@ -994,7 +996,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max by (workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) unless on (workflow_id) (sum by (workflow_id) (((increase(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0)",
+          "expr": "max by (environment, cluster, workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) unless on (environment, cluster, workflow_id) (sum by (environment, cluster, workflow_id) (((increase(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -1005,7 +1007,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (workflow_id) (((increase(n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) and on (workflow_id) (max by (workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) unless on (workflow_id) (sum by (workflow_id) (((increase(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0))",
+          "expr": "sum by (environment, cluster, workflow_id) (((increase(n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_failed_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) and on (environment, cluster, workflow_id) (max by (environment, cluster, workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) unless on (environment, cluster, workflow_id) (sum by (environment, cluster, workflow_id) (((increase(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_success_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0))",
           "refId": "B",
           "instant": true,
           "range": false,
@@ -1098,7 +1100,9 @@
               "Time": true,
               "__name__": true,
               "job": true,
-              "Value #A": true
+              "Value #A": true,
+              "environment": true,
+              "cluster": true
             },
             "renameByName": {
               "workflow_name": "Workflow",
@@ -1119,7 +1123,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max by (workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) and on (workflow_id) (sum by (workflow_id) (((increase(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0) unless on (workflow_id) (sum by (workflow_id) (((increase(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) and n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window) or (last_over_time(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) unless n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window))) > 0)",
+          "expr": "max by (environment, cluster, workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) and on (environment, cluster, workflow_id) (sum by (environment, cluster, workflow_id) (((increase(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0) unless on (environment, cluster, workflow_id) (sum by (environment, cluster, workflow_id) (((increase(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) and n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window) or (last_over_time(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) unless n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window))) > 0)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -1130,7 +1134,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (workflow_id) (((increase(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) and n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window) or (last_over_time(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) unless n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window))) and on (workflow_id) (max by (workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) and on (workflow_id) (sum by (workflow_id) (((increase(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0) unless on (workflow_id) (sum by (workflow_id) (((increase(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) and n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window) or (last_over_time(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) unless n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window))) > 0))",
+          "expr": "sum by (environment, cluster, workflow_id) (((increase(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) and n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window) or (last_over_time(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) unless n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window))) and on (environment, cluster, workflow_id) (max by (environment, cluster, workflow_id, workflow_name) (n8n_active_workflow_info{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}) and on (environment, cluster, workflow_id) (sum by (environment, cluster, workflow_id) (((increase(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) and n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window) or (last_over_time(n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$stale_window]) unless n8n_workflow_started_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $stale_window))) > 0) unless on (environment, cluster, workflow_id) (sum by (environment, cluster, workflow_id) (((increase(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) and n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window) or (last_over_time(n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"}[$zombie_window]) unless n8n_audit_workflow_updated_total{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"} offset $zombie_window))) > 0))",
           "refId": "B",
           "instant": true,
           "range": false,
@@ -1189,7 +1193,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_users{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "A",
-          "legendFormat": "{{environment}} · users",
+          "legendFormat": "{{environment}} / {{cluster}} · users",
           "instant": true,
           "range": false
         },
@@ -1200,7 +1204,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_enabled_users{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "B",
-          "legendFormat": "{{environment}} · enabled users",
+          "legendFormat": "{{environment}} / {{cluster}} · enabled users",
           "instant": true,
           "range": false
         },
@@ -1211,7 +1215,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_credentials{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "C",
-          "legendFormat": "{{environment}} · credentials",
+          "legendFormat": "{{environment}} / {{cluster}} · credentials",
           "instant": true,
           "range": false
         },
@@ -1222,7 +1226,7 @@
           },
           "expr": "max by (environment, cluster) (n8n_manual_executions{environment=~\"$environment\",cluster=~\"$cluster\",job=\"$job\"})",
           "refId": "D",
-          "legendFormat": "{{environment}} · manual executions (lifetime)",
+          "legendFormat": "{{environment}} / {{cluster}} · manual executions (lifetime)",
           "instant": true,
           "range": false
         }
