@@ -553,24 +553,18 @@ if PORTABLE:
     templating.append({
         "type": "query", "name": "environment", "label": "Environment", "hide": 0,
         "datasource": {"type": "loki", "uid": "${loki}"},
-        "query": {
-            "qryType": 1,
-            "query": 'label_values({source="n8n-log-streaming"}, environment)',
-            "refId": "environment-variable",
-        },
-        "definition": 'label_values({source="n8n-log-streaming"}, environment)',
+        # Plain string: Grafana's Loki variable editor only parses
+        # label_values(...) from a string, not from the Prometheus-style object.
+        "query": 'label_values({${stream:raw}}, environment)',
+        "definition": 'label_values({${stream:raw}}, environment)',
         "refresh": 1, "sort": 1, "includeAll": True, "allValue": ".*",
         "multi": True, "current": {}, "options": [],
     })
     templating.append({
         "type": "query", "name": "cluster", "label": "Cluster", "hide": 0,
         "datasource": {"type": "loki", "uid": "${loki}"},
-        "query": {
-            "qryType": 1,
-            "query": 'label_values({source="n8n-log-streaming",environment=~"$environment"}, cluster)',
-            "refId": "cluster-variable",
-        },
-        "definition": 'label_values({source="n8n-log-streaming",environment=~"$environment"}, cluster)',
+        "query": 'label_values({${stream:raw},environment=~"$environment"}, cluster)',
+        "definition": 'label_values({${stream:raw},environment=~"$environment"}, cluster)',
         "refresh": 1, "sort": 1, "includeAll": True, "allValue": ".*",
         "multi": True, "current": {}, "options": [],
     })

@@ -44,12 +44,8 @@
           "type": "loki",
           "uid": "${loki}"
         },
-        "query": {
-          "qryType": 1,
-          "query": "label_values({source=\"n8n-log-streaming\"}, environment)",
-          "refId": "environment-variable"
-        },
-        "definition": "label_values({source=\"n8n-log-streaming\"}, environment)",
+        "query": "label_values({${stream:raw}}, environment)",
+        "definition": "label_values({${stream:raw}}, environment)",
         "refresh": 1,
         "sort": 1,
         "includeAll": true,
@@ -67,12 +63,8 @@
           "type": "loki",
           "uid": "${loki}"
         },
-        "query": {
-          "qryType": 1,
-          "query": "label_values({source=\"n8n-log-streaming\",environment=~\"$environment\"}, cluster)",
-          "refId": "cluster-variable"
-        },
-        "definition": "label_values({source=\"n8n-log-streaming\",environment=~\"$environment\"}, cluster)",
+        "query": "label_values({${stream:raw},environment=~\"$environment\"}, cluster)",
+        "definition": "label_values({${stream:raw},environment=~\"$environment\"}, cluster)",
         "refresh": 1,
         "sort": 1,
         "includeAll": true,
